@@ -25,7 +25,7 @@ export function generateSystem(seed) {
       type,
       orbit,
       angle,
-      radius: rng.range(17, 30) + (type.kind === 'gas' ? 9 : 0),
+      radius: rng.range(26, 41) + (type.kind === 'gas' ? 11 : 0),
       x: MAP.cx + Math.cos(angle) * orbit,
       y: MAP.cy + Math.sin(angle) * orbit * 0.82,
       gravity: 0.62 + depth * 1.05 + rng.range(-0.06, 0.1),
@@ -53,11 +53,11 @@ export function generateSystem(seed) {
 function makeStars(seed) {
   const rng = stream(seed, 'stars');
   const stars = [];
-  for (let i = 0; i < 260; i += 1) {
+  for (let i = 0; i < 360; i += 1) {
     stars.push({
       x: rng.range(0, 1280),
       y: rng.range(0, 720),
-      r: rng.range(0.5, 1.9),
+      r: rng.range(0.6, 2.3),
       tw: rng.range(0, Math.PI * 2),
       layer: rng.int(0, 2),
     });
@@ -68,8 +68,8 @@ function makeStars(seed) {
 function makeNebula(seed) {
   const rng = stream(seed, 'nebula');
   const clouds = [];
-  const tints = ['rgba(87, 60, 180, 0.16)', 'rgba(20, 120, 160, 0.13)', 'rgba(180, 60, 120, 0.10)'];
-  for (let i = 0; i < 6; i += 1) {
+  const tints = ['rgba(110, 80, 220, 0.26)', 'rgba(30, 160, 210, 0.22)', 'rgba(220, 80, 150, 0.17)', 'rgba(40, 200, 170, 0.15)'];
+  for (let i = 0; i < 8; i += 1) {
     clouds.push({
       x: rng.range(80, 1200),
       y: rng.range(60, 660),
@@ -87,13 +87,15 @@ export function travelCost(from, planet) {
   return Math.max(5, Math.round(d / 26 + planet.gravity * 2.2));
 }
 
-// Landing terrain: a seeded ridge line with one flattened pad.
+// Landing terrain: a seeded ridge line with one flattened pad. The ridge
+// rides high in the frame so the surface fills the bottom third of both
+// the descent and the rover drive — the ground is the stage, not a strip.
 // Returns heights per x column (sampled every 8 px) plus the pad span.
 export function makeTerrain(planet) {
   const rng = stream(planet.terrainSeed, 'terrain');
   const step = 8;
   const cols = Math.ceil(1280 / step) + 1;
-  const base = 612;
+  const base = 518;
   const heights = [];
   let h = base + rng.range(-16, 16);
   let slope = 0;
@@ -101,7 +103,7 @@ export function makeTerrain(planet) {
     slope += rng.range(-2.6, 2.6);
     slope = Math.max(-3.4, Math.min(3.4, slope));
     h += slope;
-    h = Math.max(520, Math.min(664, h));
+    h = Math.max(432, Math.min(584, h));
     heights.push(h);
   }
   // Gentle long swells so the ridge reads as a landscape, not noise.

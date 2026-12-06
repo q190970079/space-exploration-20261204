@@ -1,8 +1,9 @@
 // DEAD SIGNAL playtest: drives the real game in headless Chromium over
 // CDP and checks the full loop a player takes — title, launch, chart,
-// course, descent (flown by a simple autopilot on the real keys),
-// fragment, logbook, restart — plus the crash path, console errors,
-// and that nothing loads over the network.
+// course, descent (flown by a simple autopilot on the real keys), rover
+// triangulation (driven on the real keys: signal rises, beacon dug out,
+// return to the lander), fragment, logbook, restart — plus the crash
+// path, console errors, and that nothing loads over the network.
 // Usage: node playtest.mjs   (exit 0 = every check passed)
 
 import { spawn } from 'node:child_process';
@@ -111,6 +112,44 @@ async function flyLanding(cdp, { crash = false } = {}) {
   }
 }
 
+// Drive the rover on the real A/D keys: out to the beacon (watching the
+// signal climb), then back to the lander. Returns the signal trace so the
+// caller can assert the triangulation actually got hotter.
+async function driveRover(cdp) {
+  const held = new Set();
+  const setKey = async (key, code, down) => {
+    if (down && !held.has(code)) {
+      held.add(code);
+      await cdp.key(key, code, 'keyDown');
+    } else if (!down && held.has(code)) {
+      held.delete(code);
+      await cdp.key(key, code, 'keyUp');
+    }
+  };
+  let firstSignal = null;
+  let maxSignal = 0;
+  const start = Date.now();
+  while (Date.now() - start < 60000) {
+    const s = await cdp.eval('window.DEAD_SIGNAL.state()');
+    if (s.state !== 'rover' || !s.rover) break;
+    if (s.rover.outcome) break;
+    if (firstSignal === null) firstSignal = s.rover.signal;
+    maxSignal = Math.max(maxSignal, s.rover.signal);
+    const target = s.rover.recovered ? s.rover.landerX : s.rover.beaconX;
+    const dx = target - s.rover.x;
+    // Brake near the target so the rover settles inside the dock radius.
+    const want = Math.abs(dx) < 14 ? 0 : dx > 0 ? 1 : -1;
+    const braking = Math.abs(dx) < 60 && Math.abs(s.rover.vx) > 70;
+    await setKey('a', 'KeyA', want < 0 || (braking && s.rover.vx > 0));
+    await setKey('d', 'KeyD', want > 0 || (braking && s.rover.vx < 0));
+    await sleep(90);
+  }
+  for (const code of [...held]) {
+    await cdp.key(code === 'KeyA' ? 'a' : 'd', code, 'keyUp');
+  }
+  return { firstSignal, maxSignal };
+}
+
 async function main() {
   spawn(process.execPath, ['serve.ts', '--port', String(GAME_PORT)], { stdio: 'ignore', detached: true }).unref();
   await sleep(1200);
@@ -149,9 +188,24 @@ async function main() {
     check('touchdown is a landing, not a crash', outcome === 'pad' || outcome === 'rough', `outcome=${outcome}`);
 
     await cdp.tap('Enter', 'Enter');
+    check('rover deploys after touchdown', await waitFor(cdp, 'window.DEAD_SIGNAL.state().state === "rover"', 5000, 'rover'));
+    const roverStart = await cdp.eval('window.DEAD_SIGNAL.state().rover');
+    check('rover starts with a full battery', roverStart && roverStart.battery >= 95, `battery=${roverStart?.battery}`);
+    check('beacon is a real drive away', roverStart && Math.abs(roverStart.beaconX - roverStart.landerX) >= 200, `beacon=${roverStart?.beaconX} lander=${roverStart?.landerX}`);
+
+    const trace = await driveRover(cdp);
+    check('signal rises toward the beacon', trace.maxSignal >= trace.firstSignal + 25, `first=${trace.firstSignal} max=${trace.maxSignal}`);
+    check('rover banks the fragment at the lander', await waitFor(cdp, 'window.DEAD_SIGNAL.state().rover && window.DEAD_SIGNAL.state().rover.outcome === "banked"', 8000, 'banked'));
+    const roverEnd = await cdp.eval('window.DEAD_SIGNAL.state().rover');
+    check('beacon was recovered', roverEnd && roverEnd.recovered === true);
+    check('battery survives the round trip', roverEnd && roverEnd.battery > 0, `battery=${roverEnd?.battery}`);
+
+    await cdp.tap('Enter', 'Enter');
     check('fragment reveal shows', await waitFor(cdp, 'window.DEAD_SIGNAL.state().state === "fragment"', 5000, 'fragment'));
     const frags = await cdp.eval('window.DEAD_SIGNAL.state().fragments');
     check('one fragment banked', frags === 1, `fragments=${frags}`);
+    const tri = await cdp.eval('window.DEAD_SIGNAL.state().triangulation');
+    check('triangulation bonus earned', tri > 0 && tri <= 300, `triangulation=${tri}`);
 
     await cdp.tap('Enter', 'Enter');
     check('return to chart', await waitFor(cdp, 'window.DEAD_SIGNAL.state().state === "map"', 4000, 'map again'));

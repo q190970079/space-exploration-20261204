@@ -58,6 +58,22 @@ export function fragmentChime() {
   [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.22, 'sine', 0.06, null, i * 0.09));
 }
 
+// Rover triangulation sounds: a deploy clunk, a beacon ping whose pitch
+// climbs with signal strength, and the dig-out chirp over the beacon.
+export function roverDeploy() {
+  tone(140, 0.16, 'square', 0.05, 90);
+  tone(520, 0.1, 'sine', 0.045, null, 0.12);
+}
+
+export function roverPing(strength) {
+  const s = Math.max(0, Math.min(100, strength));
+  tone(640 + s * 5.2, 0.09, 'sine', 0.028 + s * 0.00035);
+}
+
+export function beaconFound() {
+  [784, 1046, 1318].forEach((f, i) => tone(f, 0.16, 'triangle', 0.06, null, i * 0.08));
+}
+
 export function alarm() {
   tone(440, 0.12, 'square', 0.045);
   tone(440, 0.12, 'square', 0.045, null, 0.16);

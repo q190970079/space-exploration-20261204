@@ -90,11 +90,26 @@ export function planetName(rng, used) {
 }
 
 // Scoring knobs, kept together so the end screen can explain itself.
+// A recovery now has three earned parts: the fragment itself, the landing
+// precision, and the rover triangulation bonus for bringing battery home.
 export const SCORE = {
   fragment: 1000,
   precisionMax: 500,
+  triangulationMax: 300,
   fuelEach: 10,
   hullEach: 5,
+};
+
+// The surface rover: one battery, one buried beacon per world, and a
+// signal that only tells the truth up close. Driving is the clock.
+export const ROVER = {
+  battery: 100,
+  speed: 178, // px/s on the flat
+  accel: 340, // px/s^2
+  driveDrain: 1.55, // battery per second while moving
+  idleDrain: 0.35, // battery per second sitting still
+  recoverRadius: 28, // px from the beacon that counts as digging it out
+  dockRadius: 38, // px from the lander that counts as home
 };
 
 export const SHIP = {

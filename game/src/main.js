@@ -1,16 +1,19 @@
 // DEAD SIGNAL — game orchestration.
-// States: title -> map -> travel -> landing -> fragment -> map ... -> end.
-// The survey: chart five worlds, land on each, recover five fragments,
-// and assemble what killed the Meridian Convoy before fuel or hull runs out.
+// States: title -> map -> travel -> landing -> rover -> fragment -> map
+// ... -> end. The survey: chart five worlds, land on each, deploy the
+// surface rover to triangulate the buried fragment beacon by signal, and
+// assemble what killed the Meridian Convoy before fuel, hull, or rover
+// battery runs out. 5 worlds, 5 fragments, 1 dead fleet.
 
 import { SCORE, SHIP, STORY, WIN_TEXT } from './config.js';
 import { generateSystem, travelCost } from './world.js';
 import { startLanding, stepLanding } from './landing.js';
+import { startRover, stepRover, triangulationBonus } from './rover.js';
 import { Input } from './input.js';
 import * as sfx from './audio.js';
 import {
   drawEnd, drawFragment, drawLanding, drawLogbookOverlay, drawMap,
-  drawPaused, drawTitle,
+  drawPaused, drawRover, drawTitle,
 } from './render.js';
 import { applyShot } from './shots.js';
 
@@ -58,6 +61,7 @@ const G = {
   hull: SHIP.startHull,
   score: 0,
   precisionTotal: 0,
+  triangulationTotal: 0,
   fragments: new Map(), // planet index -> story beat
   log: [],
   clock: 0,
@@ -65,6 +69,7 @@ const G = {
   shipPos: { x: 0, y: 0 },
   travel: null,
   landing: null,
+  rover: null,
   fragmentReveal: null,
   end: null,
   paused: false,
@@ -93,19 +98,21 @@ function newSurvey(seed) {
   G.hull = SHIP.startHull;
   G.score = 0;
   G.precisionTotal = 0;
+  G.triangulationTotal = 0;
   G.fragments = new Map();
   G.log = [];
   G.clock = 0;
   G.selected = 0;
   G.travel = null;
   G.landing = null;
+  G.rover = null;
   G.fragmentReveal = null;
   G.end = null;
   G.paused = false;
   G.shipPos = { x: G.system.star.x - 150, y: G.system.star.y + 128 };
   G.surveys += 1;
-  log('Survey opened. Five worlds, five signal fragments. The reach is quiet.', 'info');
-  log('First signal lock: every world in this system repeats the call.', 'info');
+  log('Survey opened. 5 worlds, 5 fragments, 1 dead fleet.', 'info');
+  log('Signal lock: every world repeats the call.', 'info');
   announce('Survey opened. Choose a planet on the chart.');
 }
 
@@ -169,31 +176,60 @@ function finishLanding() {
     return;
   }
   G.hull = Math.max(0, G.hull - o.hullLoss);
-  p.landed = true;
-  p.visited = true;
-  G.fragments.set(p.index, p.beat);
-  const precisionScore = Math.round((o.precision / 100) * SCORE.precisionMax);
-  const gained = SCORE.fragment + precisionScore;
-  G.score += gained;
-  G.precisionTotal += precisionScore;
   const refuel = o.kind === 'pad' ? SHIP.padRefuel : SHIP.roughRefuel;
   G.fuel = Math.min(100, G.fuel + refuel);
-  G.logbookAll.set(p.beat, { planet: p.name, seed: G.seed });
-  storeSave();
   log(
     o.kind === 'pad'
-      ? `Clean landing on ${p.name}, precision ${o.precision}%. Surface ice tops the tank +${refuel}.`
+      ? `Clean landing on ${p.name}, precision ${o.precision}%. Tank +${refuel}.`
       : `Rough landing on ${p.name}. Hull -${o.hullLoss}. Salvaged +${refuel} fuel.`,
     o.kind === 'pad' ? 'good' : 'warn',
   );
-  log(`Signal fragment recovered: ${STORY[p.beat].title}. ${G.fragments.size} of 5 assembled.`, 'fragment');
-  G.fragmentReveal = { planet: p, beat: p.beat, kind: o.kind, precision: o.precision, gained, t: 0 };
+  if (G.hull <= 0) {
+    endSurvey(false, `The hull gave out on ${p.name} at touchdown. The rover never deployed, and this world's fragment stays buried — the logbook keeps the rest.`);
+    return;
+  }
+  // Touchdown only earns the drive: the fragment beacon is buried out on
+  // the surface strip, and the rover has to triangulate it by signal.
+  G.rover = startRover(p, L.terrain, o, L.ship.x);
+  G.state = 'rover';
+  sfx.roverDeploy();
+  log(`Rover deployed on ${p.name}. Beacon signal faint — triangulate it.`, 'info');
+  announce(`Rover deployed on ${p.name}. Drive with A and D. Follow the signal to the beacon, then return to the lander.`);
+}
+
+function finishRover() {
+  const R = G.rover;
+  const p = R.planet;
+  const precisionScore = Math.round((R.precision / 100) * SCORE.precisionMax);
+  if (R.outcome === 'stranded' && !R.recovered) {
+    log(`Rover battery dry on ${p.name}. The beacon was never reached.`, 'warn');
+    endSurvey(false, `The rover stopped on ${p.name} with a dead battery, short of the beacon. The lander beacon still repeats the fragments already recovered — ${G.fragments.size} of 5 reached home.`);
+    return;
+  }
+  const triBonus = R.outcome === 'banked' ? triangulationBonus(R, SCORE.triangulationMax) : 0;
+  const gained = SCORE.fragment + precisionScore + triBonus;
+  p.landed = true;
+  p.visited = true;
+  G.fragments.set(p.index, p.beat);
+  G.score += gained;
+  G.precisionTotal += precisionScore;
+  G.triangulationTotal += triBonus;
+  G.logbookAll.set(p.beat, { planet: p.name, seed: G.seed });
+  storeSave();
+  if (R.outcome === 'stranded') {
+    log(`Battery dry on the way home — fragment dug out first. ${STORY[p.beat].title} kept.`, 'warn');
+    endSurvey(false, `The rover died on ${p.name} with the fragment aboard. Its beacon transmitted the recovery home — ${G.fragments.size} of 5 fragments kept, and the chart ends there.`);
+    return;
+  }
+  log(`Beacon triangulated on ${p.name}. Battery ${Math.round(R.battery)}% home.`, 'good');
+  log(`Fragment recovered: ${STORY[p.beat].title}. ${G.fragments.size} of 5 assembled.`, 'fragment');
+  G.fragmentReveal = {
+    planet: p, beat: p.beat, kind: R.kind, precision: R.precision,
+    gained, triBonus, battery: Math.round(R.battery), t: 0,
+  };
   G.state = 'fragment';
   sfx.fragmentChime();
-  announce(`Fragment recovered on ${p.name}: ${STORY[p.beat].title}.`);
-  if (G.hull <= 0) {
-    endSurvey(false, `The hull gave out on ${p.name} moments after touchdown. The fragment was recovered first — the logbook keeps it.`);
-  }
+  announce(`Fragment recovered on ${p.name}: ${STORY[p.beat].title}. Triangulation bonus ${triBonus}.`);
 }
 
 function leaveFragment() {
@@ -219,10 +255,11 @@ function endSurvey(win, reason) {
   const parts = {
     fragments: G.fragments.size * SCORE.fragment,
     precision: G.precisionTotal,
+    triangulation: G.triangulationTotal,
     fuel: Math.round(G.fuel) * SCORE.fuelEach,
     hull: Math.round(G.hull) * SCORE.hullEach,
   };
-  const total = parts.fragments + parts.precision + parts.fuel + parts.hull;
+  const total = parts.fragments + parts.precision + parts.triangulation + parts.fuel + parts.hull;
   G.score = total;
   if (total > G.best) G.best = total;
   storeSave();
@@ -304,6 +341,27 @@ function update(dt) {
       sfx.stopThrust();
       finishLanding();
     }
+  } else if (G.state === 'rover') {
+    stepRover(G.rover, input, dt);
+    if (G.shotHoldRover) {
+      // Screenshot hold: keep the rover on its mid-triangulation pose —
+      // signal hot, trend rising, battery mid-drive — for the camera.
+      Object.assign(G.rover.rover, G.shotHoldRover.rover);
+      G.rover.signal = G.shotHoldRover.signal;
+      G.rover.signalTrend = 1;
+      G.rover.battery = G.shotHoldRover.battery;
+      G.rover.outcome = null;
+    }
+    if (G.rover.pinged) sfx.roverPing(G.rover.pingStrength);
+    if (G.rover.justRecovered) {
+      G.rover.justRecovered = false;
+      sfx.beaconFound();
+      log(`Beacon dug out on ${G.rover.planet.name}. Fragment aboard — return to the lander.`, 'fragment');
+      announce('Beacon recovered. Return to the lander to lift off.');
+    }
+    if (G.rover.outcome && (G.rover.settleTimer > 1.2 || input.wasPressed('enter', ' '))) {
+      finishRover();
+    }
   } else if (G.state === 'fragment') {
     G.fragmentReveal.t += dt;
     if (input.wasPressed('enter', ' ')) leaveFragment();
@@ -345,6 +403,7 @@ function render() {
   if (G.state === 'title') drawTitle(ctx, G, input, t);
   else if (G.state === 'map' || G.state === 'travel') drawMap(ctx, G, input, t);
   else if (G.state === 'landing') drawLanding(ctx, G, input, t);
+  else if (G.state === 'rover') drawRover(ctx, G, input, t);
   else if (G.state === 'fragment') drawFragment(ctx, G, input, t);
   else if (G.state === 'end') drawEnd(ctx, G, input, t);
   if (G.showLogbook) drawLogbookOverlay(ctx, G, input);
@@ -355,7 +414,7 @@ G.system = generateSystem(G.seed);
 log('Last transmission received: five fragments, one dead fleet, no survivors to ask.', 'fragment');
 log('Convoy manifest: five worlds charted, five fragments scattered, one signal repeating every eleven seconds.', 'info');
 log('Standing order for the last cartographer: finish the chart. Transmit the true map home.', 'info');
-if (shotMode) applyShot(G, shotMode, { beginSurvey, setCourse, arrive, finishLanding, leaveFragment, log });
+if (shotMode) applyShot(G, shotMode, { beginSurvey, setCourse, arrive, finishLanding, finishRover, leaveFragment, log });
 
 let last = performance.now();
 function frame(now) {
@@ -384,6 +443,7 @@ window.DEAD_SIGNAL = {
     hull: Math.round(G.hull),
     fragments: G.fragments.size,
     score: G.score,
+    triangulation: G.triangulationTotal,
     landing: G.landing
       ? {
           x: G.landing.ship.x,
@@ -392,6 +452,18 @@ window.DEAD_SIGNAL = {
           vy: G.landing.ship.vy,
           padCx: G.landing.terrain.padCx,
           outcome: G.landing.outcome ? G.landing.outcome.kind : null,
+        }
+      : null,
+    rover: G.rover
+      ? {
+          x: G.rover.rover.x,
+          vx: G.rover.rover.vx,
+          beaconX: G.rover.beaconX,
+          landerX: G.rover.landerX,
+          signal: Math.round(G.rover.signal),
+          battery: Math.round(G.rover.battery),
+          recovered: G.rover.recovered,
+          outcome: G.rover.outcome,
         }
       : null,
   }),

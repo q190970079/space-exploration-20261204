@@ -2,11 +2,13 @@
 //
 // The game is the game/ folder beside this file: plain static files a
 // desktop browser loads offline (game/index.html plus its ES modules,
-// no library, no network request). This program hands the entry in: it
-// copies game/ and screenshots/ to /output and writes
-// /output/dossier.json with buildDossier from the vendored make.fun
-// library, so the dossier the judge reads is exactly what the scorer
-// rebuilds from the same files.
+// no library, no network request). Five worlds, five fragments, one dead
+// fleet: chart the system, land on each world, then deploy the surface
+// rover to triangulate its buried fragment beacon before the battery
+// runs dry. This program hands the entry in: it copies game/ and
+// screenshots/ to /output and writes /output/dossier.json with
+// buildDossier from the vendored make.fun library, so the dossier the
+// judge reads is exactly what the scorer rebuilds from the same files.
 //
 // Run it locally the same way the grader does:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
@@ -49,6 +51,6 @@ try {
   // the exact file class to shrink instead of a bare failure.
   const limit = err.limit ? ` [cap: ${err.limit}]` : '';
   console.error(`main.ts: no dossier.json written${limit}: ${err.message}`);
-  console.error('Check screenshots/ (3-4 PNG/JPEG, each at most 256 KiB) and game/ (at most 993 entries, 48 MiB).');
+  console.error('Check screenshots/ (1-chart, 2-title, 3-descent, 4-rover; each at most 256 KiB) and game/ (at most 993 entries, 48 MiB).');
   process.exitCode = 1;
 }
